@@ -27,6 +27,11 @@ REQUIRED_KEYS = [
     "SHAREPOINT_LIST_ID",
 ]
 
+OPTIONAL_KEYS = [
+    "GEMINI_API_KEY",
+    "GEMINI_MODEL",
+]
+
 
 def main() -> None:
     load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=True)
@@ -39,11 +44,20 @@ def main() -> None:
         val = os.getenv(key, "").strip().replace('"', '\\"')
         print(f'{key} = "{val}"')
     print(f'APP_PASSWORD = "{app_pw}"')
+    for key in OPTIONAL_KEYS:
+        val = os.getenv(key, "").strip().replace('"', '\\"')
+        if val:
+            print(f'{key} = "{val}"')
 
     print("\n" + "=" * 72)
-    print("2) GitHub リポジトリ -> Settings -> Secrets and variables -> Actions に登録する9項目:")
+    print("2) GitHub リポジトリ -> Settings -> Secrets and variables -> Actions に登録する項目:")
     print("=" * 72)
     for key in REQUIRED_KEYS:
+        val = os.getenv(key, "").strip()
+        status = "設定済み" if val else "未設定"
+        print(f"  - {key} ({status})")
+    print("  [Phase 3 AI分析用（任意）]")
+    for key in OPTIONAL_KEYS:
         val = os.getenv(key, "").strip()
         status = "設定済み" if val else "未設定"
         print(f"  - {key} ({status})")

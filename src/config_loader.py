@@ -26,6 +26,8 @@ KNOWN_SECRET_KEYS: tuple[str, ...] = (
     "SHAREPOINT_LIST_ID",
     "SHAREPOINT_CONFIG_PATH",
     "APP_PASSWORD",
+    "GEMINI_API_KEY",
+    "GEMINI_MODEL",
 )
 
 
@@ -183,6 +185,8 @@ def build_config_from_raw(
         channels=channels,
         categories=categories,
         default_match_target=default_match_target,
+        gemini_api_key=_require_env("GEMINI_API_KEY", allow_empty=True),
+        gemini_model=_require_env("GEMINI_MODEL", allow_empty=True) or "gemini-3.5-flash-lite",
     )
 
 

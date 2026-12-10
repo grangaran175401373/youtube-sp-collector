@@ -9,6 +9,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from src.clients.gemini_client import GeminiClient
 from src.clients.graph_auth import GraphAuthClient
 from src.clients.sharepoint_client import DuplicateVideoError, SharePointClient
 from src.clients.youtube_client import YouTubeClient, extract_video_id
@@ -19,6 +20,7 @@ from src.config_loader import (
     load_config,
 )
 from src.models import AppConfig, ChannelConfig
+from src.services.analyzer_service import AnalyzerService
 from src.services.collector_service import CollectorService
 from src.services.config_store import (
     get_remote_config_path,
@@ -77,6 +79,18 @@ button[data-baseweb="tab"] {
 .badge-ok { background: #DCFCE7; color: #166534; }
 .badge-out { background: #FEE2E2; color: #991B1B; }
 .badge-cat { background: #DBEAFE; color: #1E40AF; }
+.badge-imp-high { background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; }
+.badge-imp-mid { background: #FEF9C3; color: #854D0E; border: 1px solid #FEF08A; }
+.badge-imp-low { background: #F1F5F9; color: #475569; border: 1px solid #CBD5E1; }
+.badge-ai-done { background: #EDE9FE; color: #5B21B6; }
+.ai-summary-box {
+    background: #F8FAFC;
+    border-left: 3px solid #6366F1;
+    border-radius: 6px;
+    padding: 0.6rem 0.75rem;
+    margin: 0.5rem 0;
+    font-size: 0.88rem;
+}
 @media (max-width: 768px) {
     .block-container {
         padding-left: 0.8rem;
@@ -587,6 +601,11 @@ def _render_tab_videos(raw: dict[str, Any], cfg: AppConfig) -> None:
                 "チャンネル": item["channel_name"],
                 "タイトル": item["title"],
                 "分野": detected_cat,
+                "重要度": item.get("importance", "") or "-",
+                "処理ステータス": item.get("process_status", "") or "未分析",
+                "AI要約": item.get("summary", ""),
+                "キーワード": item.get("keywords", ""),
+                "業務活用ポイント": item.get("business_insight", ""),
                 "現在フィルタ判定": filter_state,
                 "判定理由": filter_reason,
                 "動画URL": item["video_url"],
@@ -607,9 +626,21 @@ def _render_tab_videos(raw: dict[str, Any], cfg: AppConfig) -> None:
             help="「条件外」を選ぶと、設定から外れた既存動画（政治・投資など）をまとめて削除できます。",
         )
 
+    fa1, fa2 = st.columns(2)
+    with fa1:
+        status_filter = st.multiselect(
+            "AI分析ステータス",
+            options=["未分析", "分析済み", "分析エラー"],
+        )
+    with fa2:
+        imp_filter = st.multiselect(
+            "重要度",
+            options=["高", "中", "低"],
+        )
+
     f3, f4 = st.columns([2, 1])
     with f3:
-        keyword_search = st.text_input("タイトル・分野検索", placeholder="キーワードで絞り込み")
+        keyword_search = st.text_input("タイトル・分野・キーワード・要約検索", placeholder="キーワードで絞り込み")
     with f4:
         view_mode = st.radio(
             "表示形式",
@@ -622,10 +653,19 @@ def _render_tab_videos(raw: dict[str, Any], cfg: AppConfig) -> None:
         filtered_rows = [r for r in filtered_rows if r["チャンネル"] in ch_filter]
     if state_filter:
         filtered_rows = [r for r in filtered_rows if r["現在フィルタ判定"] in state_filter]
+    if status_filter:
+        filtered_rows = [r for r in filtered_rows if r["処理ステータス"] in status_filter]
+    if imp_filter:
+        filtered_rows = [r for r in filtered_rows if r["重要度"] in imp_filter]
     if keyword_search.strip():
         q = keyword_search.strip().lower()
         filtered_rows = [
-            r for r in filtered_rows if q in r["タイトル"].lower() or q in r["分野"].lower()
+            r
+            for r in filtered_rows
+            if q in r["タイトル"].lower()
+            or q in r["分野"].lower()
+            or q in r["キーワード"].lower()
+            or q in r["AI要約"].lower()
         ]
 
     st.caption(f"表示中: **{len(filtered_rows)} 件** / 全 {len(enriched_rows)} 件")
@@ -650,12 +690,41 @@ def _render_tab_videos(raw: dict[str, Any], cfg: AppConfig) -> None:
                 with c_body:
                     badge_cls = "badge-ok" if row["現在フィルタ判定"] == "条件適合" else "badge-out"
                     cat_badge = f"<span class='badge badge-cat'>{row['分野']}</span>" if row["分野"] else ""
+                    imp_val = row["重要度"]
+                    imp_badge = ""
+                    if imp_val == "高":
+                        imp_badge = "<span class='badge badge-imp-high'>重要度: 高</span>"
+                    elif imp_val == "中":
+                        imp_badge = "<span class='badge badge-imp-mid'>重要度: 中</span>"
+                    elif imp_val == "低":
+                        imp_badge = "<span class='badge badge-imp-low'>重要度: 低</span>"
+                    ai_badge = (
+                        "<span class='badge badge-ai-done'>🤖 AI分析済</span>"
+                        if row["処理ステータス"] == "分析済み"
+                        else ""
+                    )
                     st.markdown(
-                        f"<span class='badge {badge_cls}'>{row['現在フィルタ判定']}</span>{cat_badge}",
+                        f"<span class='badge {badge_cls}'>{row['現在フィルタ判定']}</span>{cat_badge}{imp_badge}{ai_badge}",
                         unsafe_allow_html=True,
                     )
                     st.markdown(f"**{row['タイトル']}**")
                     st.caption(f"{row['チャンネル']} ｜ {row['公開日時']}")
+                    if row["AI要約"]:
+                        summary_html = row["AI要約"].replace("\n", "<br>")
+                        insight_html = (
+                            f"<br><b>💡 業務活用:</b> {row['業務活用ポイント']}"
+                            if row["業務活用ポイント"]
+                            else ""
+                        )
+                        kw_html = (
+                            f"<br><small>🏷️ {row['キーワード']}</small>"
+                            if row["キーワード"]
+                            else ""
+                        )
+                        st.markdown(
+                            f"<div class='ai-summary-box'>{summary_html}{insight_html}{kw_html}</div>",
+                            unsafe_allow_html=True,
+                        )
                     act1, act2 = st.columns(2)
                     with act1:
                         st.link_button("▶️ YouTubeで見る", row["動画URL"], width="stretch")
@@ -680,8 +749,8 @@ def _render_tab_videos(raw: dict[str, Any], cfg: AppConfig) -> None:
             df,
             width="stretch",
             hide_index=True,
-            column_order=["削除", "公開日時", "チャンネル", "タイトル", "分野", "現在フィルタ判定", "動画URL", "判定理由"],
-            disabled=["公開日時", "チャンネル", "タイトル", "分野", "現在フィルタ判定", "動画URL", "判定理由"],
+            column_order=["削除", "公開日時", "チャンネル", "タイトル", "分野", "重要度", "処理ステータス", "現在フィルタ判定", "動画URL", "AI要約"],
+            disabled=["公開日時", "チャンネル", "タイトル", "分野", "重要度", "処理ステータス", "現在フィルタ判定", "動画URL", "AI要約"],
             column_config={
                 "削除": st.column_config.CheckboxColumn("削除", width="small"),
                 "動画URL": st.column_config.LinkColumn("動画URL", display_text="YouTubeを開く"),
@@ -792,6 +861,139 @@ def _render_tab_runner(cfg: AppConfig) -> None:
             st.code("\n".join(lines[-80:]), language="text")
 
 
+def _render_tab_analyzer(cfg: AppConfig) -> None:
+    st.subheader("🤖 Gemini AI 分析（3行要約・重要度・業務活用ポイント）")
+    st.caption(
+        "SharePoint 上の「未分析」動画に対し、Gemini API（Google AI Studio 無料枠対応）で3行要約・キーワード・分野・重要度・業務活用ポイントを自動付与します。"
+    )
+
+    has_key = bool(cfg.gemini_api_key)
+    if has_key:
+        st.success(f"✅ Gemini API 接続設定済み（使用モデル: `{cfg.gemini_model}`）")
+    else:
+        st.warning("⚠️ `GEMINI_API_KEY` が未設定です。")
+        with st.expander("🔑 GEMINI_API_KEY の設定手順（Google AI Studio 無料枠）", expanded=True):
+            st.markdown(
+                """
+1. [Google AI Studio](https://aistudio.google.com/apikey) を開き、APIキーを作成します（無料枠利用可）。
+2. 利用環境に合わせて `GEMINI_API_KEY` を登録します：
+   - **ローカルPC**: `.env` に `GEMINI_API_KEY=あなたのキー` を追記
+   - **Streamlit Community Cloud**: App settings → Secrets に `GEMINI_API_KEY = "あなたのキー"` を追記
+   - **GitHub Actions（毎日02:00自動分析）**: Settings → Secrets and variables → Actions に `GEMINI_API_KEY` を登録
+3. 任意でモデルを変更する場合は `GEMINI_MODEL = "gemini-3.5-flash-lite"` を指定します。
+                """
+            )
+
+    try:
+        items = _load_sp_items(cfg, force_refresh=False)
+    except Exception as exc:
+        st.error(f"SharePoint 動画状況の取得に失敗しました: {exc}")
+        items = []
+
+    unanalyzed_cnt = sum(1 for it in items if (it.get("process_status") or "未分析") == "未分析")
+    done_cnt = sum(1 for it in items if it.get("process_status") == "分析済み")
+    err_cnt = sum(1 for it in items if it.get("process_status") == "分析エラー")
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("総動画数", len(items))
+    m2.metric("未分析", unanalyzed_cnt)
+    m3.metric("分析済み", done_cnt)
+    m4.metric("分析エラー", err_cnt)
+
+    st.divider()
+    opt1, opt2, opt3 = st.columns([2, 2, 2])
+    with opt1:
+        max_limit = st.slider("1回の最大分析件数", min_value=1, max_value=30, value=10, step=1)
+    with opt2:
+        delay_sec = st.number_input(
+            "APIリクエスト間隔（秒）",
+            min_value=0.0,
+            max_value=15.0,
+            value=3.0,
+            step=0.5,
+            help="無料枠のレート制限（RPM）を回避するため、通常は 3〜4 秒を推奨します。",
+        )
+    with opt3:
+        include_errors = st.checkbox("「分析エラー」の動画も再分析に含める", value=False)
+
+    b1, b2 = st.columns(2)
+    with b1:
+        run_dry = st.button(
+            "🔍 AI分析プレビュー（Dry-Run）",
+            disabled=not has_key,
+            width="stretch",
+        )
+    with b2:
+        run_prod = st.button(
+            "🤖 今すぐAI分析を実行（SharePoint更新）",
+            type="primary",
+            disabled=not has_key,
+            width="stretch",
+        )
+
+    if run_dry or run_prod:
+        is_dry = run_dry and not run_prod
+        mode_label = "プレビュー（Dry-Run）" if is_dry else "本番AI分析"
+        progress_bar = st.progress(0.0)
+        status_placeholder = st.empty()
+
+        def _on_progress(current: int, total: int, title: str) -> None:
+            progress_bar.progress(min(1.0, (current - 1) / max(1, total)))
+            status_placeholder.info(f"分析中 ({current}/{total}): {title[:60]}")
+
+        try:
+            _, sp = _build_clients(cfg)
+            logger = setup_logger()
+            gemini = GeminiClient(
+                api_key=cfg.gemini_api_key,
+                model=cfg.gemini_model,
+                logger=logger,
+            )
+            analyzer = AnalyzerService(
+                config=cfg,
+                gemini_client=gemini,
+                sharepoint_client=sp,
+                logger=logger,
+            )
+            summary = analyzer.run(
+                limit=int(max_limit),
+                include_errors=include_errors,
+                dry_run=is_dry,
+                delay_seconds=float(delay_sec),
+                on_progress=_on_progress,
+            )
+            progress_bar.progress(1.0)
+            status_placeholder.success(
+                f"{mode_label} 完了: 対象 {summary.target_count} 件 / 成功 {summary.analyzed_count} 件 / エラー {summary.error_count} 件"
+            )
+            st.session_state["last_analyze_result"] = {
+                "mode": mode_label,
+                "summary": summary,
+            }
+            if not is_dry and summary.analyzed_count > 0:
+                st.session_state.pop("sp_items_cache", None)
+        except Exception as exc:
+            status_placeholder.empty()
+            st.error(f"{mode_label} でエラーが発生しました: {exc}")
+
+    last_ai = st.session_state.get("last_analyze_result")
+    if last_ai:
+        summary = last_ai["summary"]
+        st.markdown(f"#### 🧠 AI分析結果（{last_ai['mode']}）")
+        if summary.errors:
+            for err in summary.errors:
+                st.error(err)
+        for res in summary.results:
+            with st.container(border=True):
+                imp = res.get("importance") or "-"
+                st.markdown(f"**[{res['status']}] [重要度: {imp}] {res['title']}**")
+                st.caption(f"{res['channel_name']} ｜ 分野: {res['category']} ｜ キーワード: {res['keywords']}")
+                if res.get("summary"):
+                    st.markdown(res["summary"].replace("\n", "  \n"))
+                if res.get("business_insight"):
+                    st.info(f"💡 業務活用ポイント: {res['business_insight']}")
+
+
 def main() -> None:
     st.set_page_config(
         page_title="YouTube 自動収集",
@@ -813,11 +1015,12 @@ def main() -> None:
 
     _render_sidebar(raw, cfg, source)
 
-    tab1, tab2, tab3, tab4 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
             "📺 チャンネル",
             "🏷️ 分野",
             "🎬 動画",
+            "🤖 AI分析",
             "🚀 実行",
         ]
     )
@@ -829,6 +1032,8 @@ def main() -> None:
     with tab3:
         _render_tab_videos(raw, cfg)
     with tab4:
+        _render_tab_analyzer(cfg)
+    with tab5:
         _render_tab_runner(cfg)
 
 

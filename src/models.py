@@ -39,6 +39,8 @@ class AppConfig:
     channels: list[ChannelConfig] = field(default_factory=list)
     categories: dict[str, list[str]] = field(default_factory=dict)
     default_match_target: str = "title_only"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,29 @@ class FilterDecision:
     matched_categories: tuple[str, ...] = ()
     excluded_categories: tuple[str, ...] = ()
     reason: str = ""
+
+
+@dataclass(frozen=True)
+class VideoAnalysisResult:
+    """Gemini API による動画AI分析結果."""
+
+    summary: str
+    keywords: str
+    category: str
+    importance: str  # "高" | "中" | "低"
+    business_insight: str
+
+
+@dataclass
+class AnalyzeSummary:
+    """AI分析バッチの実行サマリー."""
+
+    target_count: int = 0
+    analyzed_count: int = 0
+    skipped_count: int = 0
+    error_count: int = 0
+    errors: list[str] = field(default_factory=list)
+    results: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

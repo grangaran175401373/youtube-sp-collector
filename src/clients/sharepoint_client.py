@@ -205,7 +205,8 @@ class SharePointClient:
         url = f"{GRAPH_API_BASE}/sites/{self.site_id}/lists/{self.list_id}/items"
         select_fields = (
             "Title,VideoId,VideoUrl,ChannelName,PublishedAt,FetchedAt,"
-            "Description,ThumbnailUrl,Category,ProcessStatus,Importance,Summary"
+            "Description,ThumbnailUrl,Category,ProcessStatus,Importance,Summary,"
+            "Keywords,BusinessInsight"
         )
         params: dict[str, Any] | None = {
             "$expand": f"fields($select={select_fields})",
@@ -241,6 +242,8 @@ class SharePointClient:
                         "process_status": str(fields.get("ProcessStatus", "")),
                         "importance": str(fields.get("Importance", "")),
                         "summary": str(fields.get("Summary", "")),
+                        "keywords": str(fields.get("Keywords", "")),
+                        "business_insight": str(fields.get("BusinessInsight", "")),
                     }
                 )
                 if len(records) >= limit:
@@ -257,6 +260,98 @@ class SharePointClient:
             raise ValueError("site_id および list_id が設定されていません。")
         url = f"{GRAPH_API_BASE}/sites/{self.site_id}/lists/{self.list_id}/items/{item_id}"
         self._request("DELETE", url)
+
+    def list_unanalyzed_video_items(
+        self,
+        limit: int = 20,
+        include_errors: bool = False,
+    ) -> list[dict[str, Any]]:
+        """未分析（任意で分析エラー含む）の動画アイテム一覧を公開日時の新しい順で取得する."""
+        if not self.site_id or not self.list_id:
+            raise ValueError("site_id および list_id が設定されていません。")
+
+        url = f"{GRAPH_API_BASE}/sites/{self.site_id}/lists/{self.list_id}/items"
+        select_fields = (
+            "Title,VideoId,VideoUrl,ChannelName,PublishedAt,FetchedAt,"
+            "Description,ThumbnailUrl,Category,ProcessStatus,Importance,Summary,"
+            "Keywords,BusinessInsight"
+        )
+        if include_errors:
+            filter_expr = "fields/ProcessStatus eq '未分析' or fields/ProcessStatus eq '分析エラー'"
+        else:
+            filter_expr = "fields/ProcessStatus eq '未分析'"
+
+        params: dict[str, Any] | None = {
+            "$expand": f"fields($select={select_fields})",
+            "$filter": filter_expr,
+            "$top": "500",
+        }
+
+        records: list[dict[str, Any]] = []
+        next_url: str | None = url
+        first_page = True
+
+        try:
+            while next_url:
+                data = self._request(
+                    "GET",
+                    next_url,
+                    params=params if first_page else None,
+                )
+                first_page = False
+
+                for item in data.get("value", []):
+                    fields = item.get("fields", {})
+                    records.append(
+                        {
+                            "item_id": str(item.get("id", "")),
+                            "title": str(fields.get("Title", "")),
+                            "video_id": str(fields.get("VideoId", "")),
+                            "video_url": str(fields.get("VideoUrl", "")),
+                            "channel_name": str(fields.get("ChannelName", "")),
+                            "published_at": str(fields.get("PublishedAt", "")),
+                            "fetched_at": str(fields.get("FetchedAt", "")),
+                            "description": str(fields.get("Description", "")),
+                            "thumbnail_url": str(fields.get("ThumbnailUrl", "")),
+                            "category": str(fields.get("Category", "")),
+                            "process_status": str(fields.get("ProcessStatus", "")),
+                            "importance": str(fields.get("Importance", "")),
+                            "summary": str(fields.get("Summary", "")),
+                            "keywords": str(fields.get("Keywords", "")),
+                            "business_insight": str(fields.get("BusinessInsight", "")),
+                        }
+                    )
+
+                next_url = data.get("@odata.nextLink")
+        except SharePointAPIError as exc:
+            # 複合 $filter 等が環境依存で弾かれた場合のみ安全にクライアント側抽出へフォールバック
+            self.logger.warning(
+                "ProcessStatus フィルタ付きクエリに失敗したため一覧抽出へフォールバックします: %s",
+                exc,
+            )
+            allowed = {"未分析", ""} | ({"分析エラー"} if include_errors else set())
+            records = [
+                rec
+                for rec in self.list_video_items(limit=2000)
+                if rec.get("process_status", "") in allowed
+            ]
+
+        records.sort(key=lambda r: r.get("published_at", ""), reverse=True)
+        return records[: max(1, limit)]
+
+    def update_video_analysis(
+        self,
+        item_id: str,
+        fields: dict[str, Any],
+    ) -> dict[str, Any]:
+        """SharePointリストアイテムのAI分析結果フィールドを PATCH 更新する."""
+        if not self.site_id or not self.list_id:
+            raise ValueError("site_id および list_id が設定されていません。")
+        if not item_id:
+            raise ValueError("item_id が空です。")
+
+        url = f"{GRAPH_API_BASE}/sites/{self.site_id}/lists/{self.list_id}/items/{item_id}/fields"
+        return self._request("PATCH", url, json_body=fields)
 
     def download_drive_json(self, relative_path: str) -> dict[str, Any] | None:
         """SharePoint既定ドキュメントライブラリからJSONファイルをダウンロードする（未存在時はNone）."""

@@ -59,6 +59,8 @@ git push -u origin main
    - `SHAREPOINT_LIST_NAME`
    - `SHAREPOINT_SITE_ID`
    - `SHAREPOINT_LIST_ID`
+   - `GEMINI_API_KEY`（Phase 3：毎日 02:00 の自動AI分析を有効にする場合・Google AI Studio 無料枠対応）
+   - `GEMINI_MODEL`（任意：未設定時は `gemini-3.5-flash-lite`）
 3. リポジトリの **Actions** タブ → **Daily YouTube to SharePoint Collector** → **Run workflow**（`dry_run: true`）で動作テストできれば完了！
 
 > **補足**: GitHub Actions の稼働確認後、ローカルPC側のタスクスケジューラ（`YouTubeSharePointCollector`）は不要であれば以下で解除できます：

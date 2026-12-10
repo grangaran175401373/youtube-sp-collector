@@ -7,19 +7,175 @@
       "name": "PIVOT 公式チャンネル",
       "handle": "@pivot00",
       "channel_id": "UC8yHePe_RgUBE-waRWy6olw",
-      "enabled": true
+      "enabled": true,
+      "include_categories": [
+        "AI・生成AI",
+        "テクノロジー・IT",
+        "ビジネス・業務効率化"
+      ],
+      "exclude_categories": [
+        "政治・国際",
+        "投資・金融",
+        "エンタメ・ライフ"
+      ],
+      "include_keywords": [],
+      "exclude_keywords": [],
+      "match_target": ""
     },
     {
       "name": "NewsPicks",
       "handle": "@NewsPicks",
       "channel_id": "UCfTnJmRQP79C4y_BMF_XrlA",
-      "enabled": true
+      "enabled": true,
+      "include_categories": [
+        "AI・生成AI",
+        "テクノロジー・IT",
+        "ビジネス・業務効率化"
+      ],
+      "exclude_categories": [
+        "政治・国際",
+        "投資・金融",
+        "エンタメ・ライフ"
+      ],
+      "include_keywords": [],
+      "exclude_keywords": [],
+      "match_target": ""
     },
     {
       "name": "TBS CROSS DIG with Bloomberg",
       "handle": "@tbs_bloomberg",
       "channel_id": "UCeCmAYh1ylwIsgGrmqaklzg",
-      "enabled": true
+      "enabled": true,
+      "include_categories": [
+        "AI・生成AI",
+        "テクノロジー・IT",
+        "ビジネス・業務効率化"
+      ],
+      "exclude_categories": [
+        "政治・国際",
+        "投資・金融",
+        "エンタメ・ライフ"
+      ],
+      "include_keywords": [],
+      "exclude_keywords": [],
+      "match_target": ""
     }
-  ]
+  ],
+  "categories": {
+    "AI・生成AI": [
+      "AI",
+      "生成AI",
+      "ChatGPT",
+      "Gemini",
+      "Claude",
+      "OpenAI",
+      "Anthropic",
+      "LLM",
+      "Copilot",
+      "人工知能",
+      "機械学習",
+      "ディープラーニング",
+      "AIエージェント",
+      "エージェント",
+      "プロンプト",
+      "NVIDIA",
+      "エヌビディア"
+    ],
+    "テクノロジー・IT": [
+      "テクノロジー",
+      "テック",
+      "IT",
+      "DX",
+      "クラウド",
+      "SaaS",
+      "半導体",
+      "データセンター",
+      "ロボット",
+      "ロボティクス",
+      "自動化",
+      "プログラミング",
+      "Python",
+      "ソフトウェア",
+      "アプリ",
+      "サイバー",
+      "セキュリティ",
+      "量子",
+      "自動運転",
+      "スタートアップ",
+      "プロダクト開発"
+    ],
+    "ビジネス・業務効率化": [
+      "業務効率化",
+      "生産性",
+      "マーケティング",
+      "経営",
+      "マネジメント",
+      "組織",
+      "働き方",
+      "仕事術",
+      "インプット術",
+      "議事録",
+      "Microsoft",
+      "SharePoint",
+      "Power Platform",
+      "ノーコード",
+      "起業"
+    ],
+    "投資・金融": [
+      "投資",
+      "株式投資",
+      "株",
+      "NISA",
+      "新NISA",
+      "日経平均",
+      "金利",
+      "為替",
+      "資産運用",
+      "ポートフォリオ",
+      "ビットコイン",
+      "仮想通貨",
+      "マネー",
+      "FIRE",
+      "億り人",
+      "FRB",
+      "日銀",
+      "相場",
+      "上場",
+      "MBO"
+    ],
+    "政治・国際": [
+      "政治",
+      "選挙",
+      "トランプ",
+      "自民党",
+      "国会",
+      "外交",
+      "軍事",
+      "戦争",
+      "北朝鮮",
+      "政権",
+      "独裁",
+      "大統領",
+      "首相",
+      "財政",
+      "税優遇"
+    ],
+    "エンタメ・ライフ": [
+      "占い",
+      "六星占術",
+      "夫婦",
+      "子育て",
+      "恋愛",
+      "グラビア",
+      "美容",
+      "ダイエット",
+      "料理",
+      "グルメ",
+      "編み物",
+      "スクイーズ",
+      "小説",
+      "読書"
+    ]
+  },
+  "default_match_target": "title_only"
 }

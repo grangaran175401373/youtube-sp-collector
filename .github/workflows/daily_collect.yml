@@ -11,6 +11,16 @@ on:
         required: false
         default: false
         type: boolean
+      run_analyze:
+        description: "収集後に Gemini AI分析も実行（GEMINI_API_KEY 設定時のみ動作）"
+        required: false
+        default: true
+        type: boolean
+      analyze_limit:
+        description: "1回のAI分析最大件数"
+        required: false
+        default: "15"
+        type: string
 
 concurrency:
   group: youtube-sp-collector-daily
@@ -19,7 +29,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -34,9 +44,9 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests msal python-dotenv tenacity
+          pip install requests msal python-dotenv tenacity google-genai pydantic
 
-      - name: Run YouTube Collector
+      - name: Run YouTube Collector & AI Analyzer
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -47,9 +57,16 @@ jobs:
           SHAREPOINT_LIST_NAME: ${{ secrets.SHAREPOINT_LIST_NAME }}
           SHAREPOINT_SITE_ID: ${{ secrets.SHAREPOINT_SITE_ID }}
           SHAREPOINT_LIST_ID: ${{ secrets.SHAREPOINT_LIST_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
         run: |
+          ARGS=""
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            python -m src.main --dry-run
-          else
-            python -m src.main
+            ARGS="$ARGS --dry-run"
           fi
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.run_analyze }}" != "false" ]; then
+            LIMIT="${{ inputs.analyze_limit }}"
+            LIMIT="${LIMIT:-15}"
+            ARGS="$ARGS --analyze --analyze-limit $LIMIT"
+          fi
+          python -m src.main $ARGS

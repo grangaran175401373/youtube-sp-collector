@@ -24,11 +24,16 @@ youtube-sp-collector/
 │   ├── clients/
 │   │   ├── youtube_client.py
 │   │   ├── graph_auth.py
-│   │   └── sharepoint_client.py
+│   │   ├── sharepoint_client.py
+│   │   └── gemini_client.py   # Phase 3: Gemini API 動画分析クライアント
 │   └── services/
-│       └── collector_service.py
+│       ├── collector_service.py
+│       ├── config_store.py    # SharePoint 設定クラウド同期
+│       ├── video_filter.py    # チャンネル別カテゴリー絞り込み
+│       └── analyzer_service.py # Phase 3: 未分析動画AI分析オーケストレーション
 └── tests/
-    └── test_collector.py    # 単体テスト
+    ├── test_collector.py      # 収集・フィルタ単体テスト
+    └── test_analyzer.py       # Phase 3 AI分析単体テスト
 ```
 
 ## 初回セットアップ手順
@@ -56,6 +61,10 @@ youtube-sp-collector/
    .\.venv\Scripts\pytest
    .\.venv\Scripts\python -m src.main --dry-run
    .\.venv\Scripts\python -m src.main
+   # Phase 3: 収集＋Gemini AI分析（未分析動画を最大15件分析）
+   .\.venv\Scripts\python -m src.main --analyze --analyze-limit 15
+   # AI分析のみ実行（分析エラー再試行含む）
+   .\.venv\Scripts\python -m src.main --analyze-only --analyze-limit 10 --retry-errors
    ```
 6. Windows タスクスケジューラへの登録（毎日 02:00 自動実行）
    ```powershell
@@ -75,7 +84,8 @@ youtube-sp-collector/
 - 監視チャンネルの追加（チャンネルURL / `@ハンドル` / 動画URL 対応）・削除・ON/OFF
 - チャンネル別のカテゴリー絞り込み（例：PIVOT は「AI・生成AI」「テクノロジー・IT」のみ収集し、「政治・国際」「投資・金融」を除外）
 - カテゴリー定義キーワードの編集・新規カテゴリー追加
-- 単発の動画URL手動登録 ＆ SharePoint 登録済み動画の検索・一括削除
+- 単発の動画URL手動登録 ＆ SharePoint 登録済み動画の検索・一括削除・AI要約閲覧
+- Gemini AI 分析のプレビュー（Dry-Run）・本番一括実行（3行要約・キーワード・分野・重要度・業務活用ポイント付与）
 - Dry-Run プレビュー・今すぐ本番収集・ログ閲覧
 
 ## チャンネル追加・停止方法
