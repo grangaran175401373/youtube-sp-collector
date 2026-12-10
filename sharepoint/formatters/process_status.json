@@ -1,0 +1,15 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/sp/v2/column-formatting.schema.json",
+  "elmType": "div",
+  "style": {
+    "display": "=if(@currentField == '', 'none', 'inline-flex')",
+    "align-items": "center",
+    "padding": "2px 10px",
+    "border-radius": "999px",
+    "font-weight": "600",
+    "font-size": "12px",
+    "background-color": "=if(@currentField == '分析済み', '#EDE9FE', if(@currentField == '分析エラー', '#FEE2E2', '#E0F2FE'))",
+    "color": "=if(@currentField == '分析済み', '#5B21B6', if(@currentField == '分析エラー', '#991B1B', '#0369A1'))"
+  },
+  "txtContent": "=if(@currentField == '分析済み', '🤖 分析済み', if(@currentField == '分析エラー', '⚠️ エラー', '⏳ 未分析'))"
+}

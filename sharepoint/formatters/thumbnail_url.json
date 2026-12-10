@@ -1,0 +1,29 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/sp/v2/column-formatting.schema.json",
+  "elmType": "a",
+  "attributes": {
+    "href": "[$VideoUrl]",
+    "target": "_blank",
+    "rel": "noopener noreferrer"
+  },
+  "style": {
+    "display": "=if(@currentField == '', 'none', 'block')"
+  },
+  "children": [
+    {
+      "elmType": "img",
+      "attributes": {
+        "src": "@currentField",
+        "alt": "[$Title]"
+      },
+      "style": {
+        "width": "120px",
+        "height": "68px",
+        "object-fit": "cover",
+        "border-radius": "6px",
+        "border": "1px solid #E2E8F0",
+        "display": "block"
+      }
+    }
+  ]
+}

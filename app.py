@@ -20,6 +20,11 @@ from src.config_loader import (
     load_config,
 )
 from src.models import AppConfig, ChannelConfig
+from src.services.analytics_service import (
+    build_analytics_report,
+    export_videos_csv_bytes,
+    render_markdown_report,
+)
 from src.services.analyzer_service import AnalyzerService
 from src.services.collector_service import CollectorService
 from src.services.config_store import (
@@ -994,6 +999,134 @@ def _render_tab_analyzer(cfg: AppConfig) -> None:
                     st.info(f"💡 業務活用ポイント: {res['business_insight']}")
 
 
+def _render_tab_analytics(cfg: AppConfig) -> None:
+    st.subheader("📊 トレンド分析 ＆ 重要動画ダイジェスト")
+    st.caption(
+        "Power BI Pro 等の有料ライセンス不要で、チャンネル別推移・分野ランキング・頻出キーワード・重要度「高」ダイジェストを確認できます。"
+    )
+
+    h1, h2 = st.columns([3, 1])
+    with h2:
+        if st.button("🔄 分析データを更新", key="refresh_analytics_btn", width="stretch"):
+            _load_sp_items(cfg, force_refresh=True)
+
+    try:
+        items = _load_sp_items(cfg, force_refresh=False)
+    except Exception as exc:
+        st.error(f"SharePoint からのデータ取得に失敗しました: {exc}")
+        return
+
+    if not items:
+        st.info("分析対象の動画データがありません。")
+        return
+
+    analytics = build_analytics_report(items)
+    imp = analytics["importance_counts"]
+
+    # 1. KPI メトリクス
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("総動画数", f"{analytics['total_count']} 件")
+    k2.metric("AI分析済み", f"{analytics['analyzed_count']} 件", f"{analytics['analyzed_rate']}%")
+    k3.metric("重要度「高」", f"{imp['高']} 件")
+    k4.metric("直近7日新着", f"{analytics['recent_7d_count']} 件")
+
+    # 2. エクスポート（Power BI Desktop / Obsidian 連携）
+    dl1, dl2 = st.columns(2)
+    with dl1:
+        csv_bytes = export_videos_csv_bytes(items)
+        st.download_button(
+            "📥 Power BI / Excel 用 CSV をダウンロード",
+            data=csv_bytes,
+            file_name="youtube_videos.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+    with dl2:
+        md_report = render_markdown_report(analytics)
+        st.download_button(
+            "📝 Markdown トレンドレポートをダウンロード",
+            data=md_report.encode("utf-8"),
+            file_name="youtube_trend_report.md",
+            mime="text/markdown",
+            width="stretch",
+        )
+
+    st.divider()
+
+    # 3. チャンネル別 ＆ 日別投稿数チャート
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("#### 📺 チャンネル別 動画数")
+        ch_df = pd.DataFrame(analytics["channel_stats"])
+        if not ch_df.empty:
+            ch_chart_df = ch_df.rename(columns={"channel_name": "チャンネル", "total": "動画数", "high_importance": "重要度高"})
+            st.bar_chart(ch_chart_df.set_index("チャンネル")[["動画数"]])
+            st.dataframe(ch_chart_df, width="stretch", hide_index=True)
+
+    with c2:
+        st.markdown("#### 📅 日別 公開動画数の推移")
+        daily = analytics["daily_counts"]
+        if daily:
+            daily_df = pd.DataFrame(
+                [{"公開日": d, "動画数": c} for d, c in daily.items()]
+            ).set_index("公開日")
+            st.bar_chart(daily_df)
+        else:
+            st.info("公開日データがありません。")
+
+    st.divider()
+
+    # 4. 分野別ランキング ＆ AI抽出頻出キーワード
+    r1, r2 = st.columns(2)
+    with r1:
+        st.markdown("#### 🏷️ 分野（Category）別ランキング")
+        if analytics["category_ranking"]:
+            cat_df = pd.DataFrame(
+                [{"分野": k, "件数": v} for k, v in analytics["category_ranking"]]
+            )
+            st.bar_chart(cat_df.set_index("分野"))
+            st.dataframe(cat_df, width="stretch", hide_index=True)
+        else:
+            st.info("分野データがありません。")
+
+    with r2:
+        st.markdown("#### 🔑 AI抽出 頻出キーワード（上位20語）")
+        if analytics["keyword_ranking"]:
+            kw_df = pd.DataFrame(
+                [{"キーワード": k, "出現数": v} for k, v in analytics["keyword_ranking"][:20]]
+            )
+            st.dataframe(kw_df, width="stretch", hide_index=True)
+        else:
+            st.info("AI分析済みの動画が増えると頻出キーワードランキングが表示されます。")
+
+    st.divider()
+
+    # 5. 重要度「高」必視聴ダイジェスト
+    st.markdown(f"#### 🔥 重要度「高」ピックアップ（{len(analytics['high_importance_items'])} 件）")
+    high_items = analytics["high_importance_items"]
+    if not high_items:
+        st.info("まだ重要度「高」と判定された動画がありません。「🤖 AI分析」タブから分析を実行してください。")
+        return
+
+    for it in high_items[:15]:
+        with st.container(border=True):
+            pub = str(it.get("published_at", ""))[:10]
+            cat_text = it.get("category") or "-"
+            st.markdown(
+                f"<span class='badge badge-imp-high'>重要度: 高</span>"
+                f"<span class='badge badge-cat'>{cat_text}</span>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(f"**{it.get('title', '')}**")
+            st.caption(f"{it.get('channel_name', '')} ｜ {pub}")
+            if it.get("summary"):
+                st.markdown(str(it["summary"]).replace("\n", "  \n"))
+            if it.get("business_insight"):
+                st.info(f"💡 業務活用ポイント: {it['business_insight']}")
+            if it.get("video_url"):
+                st.link_button("▶️ YouTubeで見る", str(it["video_url"]), width="stretch")
+
+
 def main() -> None:
     st.set_page_config(
         page_title="YouTube 自動収集",
@@ -1015,12 +1148,13 @@ def main() -> None:
 
     _render_sidebar(raw, cfg, source)
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
         [
             "📺 チャンネル",
             "🏷️ 分野",
             "🎬 動画",
             "🤖 AI分析",
+            "📊 分析",
             "🚀 実行",
         ]
     )
@@ -1034,6 +1168,8 @@ def main() -> None:
     with tab4:
         _render_tab_analyzer(cfg)
     with tab5:
+        _render_tab_analytics(cfg)
+    with tab6:
         _render_tab_runner(cfg)
 
 

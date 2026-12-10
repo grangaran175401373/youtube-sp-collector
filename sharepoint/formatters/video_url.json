@@ -1,0 +1,23 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/sp/v2/column-formatting.schema.json",
+  "elmType": "a",
+  "attributes": {
+    "href": "@currentField",
+    "target": "_blank",
+    "rel": "noopener noreferrer"
+  },
+  "style": {
+    "display": "=if(@currentField == '', 'none', 'inline-flex')",
+    "align-items": "center",
+    "gap": "4px",
+    "padding": "4px 10px",
+    "border-radius": "8px",
+    "background-color": "#EF4444",
+    "color": "#FFFFFF",
+    "font-size": "12px",
+    "font-weight": "600",
+    "text-decoration": "none",
+    "white-space": "nowrap"
+  },
+  "txtContent": "▶ 視聴"
+}

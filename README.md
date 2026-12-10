@@ -13,9 +13,14 @@ youtube-sp-collector/
 ├── run_ui.bat               # Streamlit 管理UI起動バッチ（ダブルクリック用）
 ├── run_batch.bat            # Windowsタスクスケジューラ用実行バッチ
 ├── scripts/
-│   ├── setup_env_check.py   # YouTube API疎通確認＆チャンネルID自動解決
-│   ├── setup_sharepoint.py  # SharePointリスト「YouTube動画管理」自動構築＆ID保存
-│   └── register_task.ps1    # Windowsタスクスケジューラ登録スクリプト（毎日02:00）
+│   ├── setup_env_check.py       # YouTube API疎通確認＆チャンネルID自動解決
+│   ├── setup_sharepoint.py      # SharePointリスト「YouTube動画管理」自動構築＆ID保存
+│   ├── setup_sharepoint_views.ps1 # Phase 4: SharePoint標準ビュー5種＆JSON列書式設定一括適用
+│   ├── generate_trend_report.py # Phase 4: Markdownトレンドレポート＆Power BI用CSV出力
+│   └── register_task.ps1        # Windowsタスクスケジューラ登録スクリプト（毎日02:00）
+├── sharepoint/
+│   ├── README.md                # SharePoint ビュー＆JSON書式設定・Power BI Desktop接続ガイド
+│   └── formatters/*.json        # SharePoint 列書式設定JSON（重要度・ステータス・分野・URL・サムネイル）
 ├── src/
 │   ├── main.py              # エントリーポイント
 │   ├── models.py            # データクラス定義
@@ -30,10 +35,12 @@ youtube-sp-collector/
 │       ├── collector_service.py
 │       ├── config_store.py    # SharePoint 設定クラウド同期
 │       ├── video_filter.py    # チャンネル別カテゴリー絞り込み
-│       └── analyzer_service.py # Phase 3: 未分析動画AI分析オーケストレーション
+│       ├── analyzer_service.py # Phase 3: 未分析動画AI分析オーケストレーション
+│       └── analytics_service.py # Phase 4: トレンド集計・Markdownレポート・CSV出力
 └── tests/
     ├── test_collector.py      # 収集・フィルタ単体テスト
-    └── test_analyzer.py       # Phase 3 AI分析単体テスト
+    ├── test_analyzer.py       # Phase 3 AI分析単体テスト
+    └── test_analytics.py      # Phase 4 分析・JSON書式単体テスト
 ```
 
 ## 初回セットアップ手順
@@ -86,6 +93,7 @@ youtube-sp-collector/
 - カテゴリー定義キーワードの編集・新規カテゴリー追加
 - 単発の動画URL手動登録 ＆ SharePoint 登録済み動画の検索・一括削除・AI要約閲覧
 - Gemini AI 分析のプレビュー（Dry-Run）・本番一括実行（3行要約・キーワード・分野・重要度・業務活用ポイント付与）
+- トレンド分析ダッシュボード（KPI・チャンネル/日別推移・分野/キーワードランキング・重要度「高」ダイジェスト・Power BI用CSV / Markdownレポート出力）
 - Dry-Run プレビュー・今すぐ本番収集・ログ閲覧
 
 ## チャンネル追加・停止方法
