@@ -78,6 +78,8 @@ class CollectorService:
                         channel=channel,
                         categories=self.config.categories,
                         default_match_target=self.config.default_match_target,
+                        default_exclude_shorts=self.config.exclude_shorts,
+                        shorts_max_seconds=self.config.shorts_max_seconds,
                     )
                     if not decision.matched:
                         summary.filtered_out_count += 1

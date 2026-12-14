@@ -125,6 +125,32 @@ DEFAULT_CATEGORIES: dict[str, list[str]] = {
 }
 
 _SHORT_ASCII_RE = re.compile(r"^[a-z0-9]{1,3}$")
+_SHORTS_HASHTAG_RE = re.compile(r"(?:^|[^a-z0-9_/])#shorts?(?![a-z0-9_])", re.IGNORECASE)
+
+
+def should_exclude_shorts(channel: ChannelConfig, default_exclude_shorts: bool = False) -> bool:
+    """チャンネル個別設定と全体デフォルトからショート動画除外の有効/無効を判定する."""
+    mode = (channel.exclude_shorts or "").strip().lower()
+    if mode == "exclude":
+        return True
+    if mode == "include":
+        return False
+    return bool(default_exclude_shorts)
+
+
+def is_short_video(
+    title: str,
+    description: str = "",
+    duration_seconds: int | None = None,
+    max_seconds: int = 60,
+) -> tuple[bool, str]:
+    """動画が YouTube ショート動画かどうかを判定し、(判定結果, 理由) を返す."""
+    combined = normalize_text(f"{title}\n{description}")
+    if _SHORTS_HASHTAG_RE.search(combined):
+        return True, "ショート動画除外（#shortsタグ検出）"
+    if duration_seconds is not None and 0 < duration_seconds <= max_seconds:
+        return True, f"ショート動画除外（{duration_seconds}秒 <= {max_seconds}秒）"
+    return False, ""
 
 
 def normalize_text(text: str) -> str:
@@ -173,13 +199,32 @@ def evaluate_text(
     channel: ChannelConfig,
     categories: dict[str, list[str]],
     default_match_target: str = "title_only",
+    *,
+    duration_seconds: int | None = None,
+    default_exclude_shorts: bool = False,
+    shorts_max_seconds: int = 60,
 ) -> FilterDecision:
-    """タイトル・概要欄とチャンネルフィルタ設定から採用/除外を判定する."""
+    """タイトル・概要欄・再生時間とチャンネルフィルタ設定から採用/除外を判定する."""
     effective_target = channel.match_target or default_match_target or "title_only"
     target_text = _build_target_text(title, description, effective_target)
     normalized = normalize_text(target_text)
 
     all_matched_cats = detect_categories(target_text, categories)
+
+    # 0. ショート動画除外チェック
+    if should_exclude_shorts(channel, default_exclude_shorts=default_exclude_shorts):
+        is_short, short_reason = is_short_video(
+            title=title,
+            description=description,
+            duration_seconds=duration_seconds,
+            max_seconds=shorts_max_seconds,
+        )
+        if is_short:
+            return FilterDecision(
+                matched=False,
+                matched_categories=tuple(all_matched_cats),
+                reason=short_reason,
+            )
 
     # 1. 除外キーワードチェック
     hit_exclude_kws = _matched_keywords(normalized, channel.exclude_keywords)
@@ -239,6 +284,8 @@ def evaluate_video(
     channel: ChannelConfig,
     categories: dict[str, list[str]],
     default_match_target: str = "title_only",
+    default_exclude_shorts: bool = False,
+    shorts_max_seconds: int = 60,
 ) -> FilterDecision:
     """VideoItem に対するフィルタリング判定を行う."""
     return evaluate_text(
@@ -247,4 +294,7 @@ def evaluate_video(
         channel=channel,
         categories=categories,
         default_match_target=default_match_target,
+        duration_seconds=video.duration_seconds,
+        default_exclude_shorts=default_exclude_shorts,
+        shorts_max_seconds=shorts_max_seconds,
     )

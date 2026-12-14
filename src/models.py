@@ -18,6 +18,7 @@ class ChannelConfig:
     include_keywords: tuple[str, ...] = ()
     exclude_keywords: tuple[str, ...] = ()
     match_target: str = ""  # "", "title_only", "title_and_description"
+    exclude_shorts: str = ""  # "", "exclude", "include"
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,8 @@ class AppConfig:
     channels: list[ChannelConfig] = field(default_factory=list)
     categories: dict[str, list[str]] = field(default_factory=dict)
     default_match_target: str = "title_only"
+    exclude_shorts: bool = False
+    shorts_max_seconds: int = 60
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
 
@@ -55,6 +58,7 @@ class VideoItem:
     fetched_at: datetime
     description: str
     thumbnail_url: str
+    duration_seconds: Optional[int] = None
     process_status: str = "未分析"
     category: Optional[str] = None
     summary: Optional[str] = None

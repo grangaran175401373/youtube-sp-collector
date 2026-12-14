@@ -3,21 +3,15 @@
   "elmType": "a",
   "attributes": {
     "href": "@currentField",
+    "title": "@currentField",
     "target": "_blank",
     "rel": "noopener noreferrer"
   },
   "style": {
-    "display": "=if(@currentField == '', 'none', 'inline-flex')",
-    "align-items": "center",
-    "gap": "4px",
-    "padding": "4px 10px",
-    "border-radius": "8px",
-    "background-color": "#EF4444",
-    "color": "#FFFFFF",
-    "font-size": "12px",
-    "font-weight": "600",
-    "text-decoration": "none",
-    "white-space": "nowrap"
+    "display": "=if(@currentField == '', 'none', 'inline-block')",
+    "color": "#0078D4",
+    "text-decoration": "underline",
+    "word-break": "break-all"
   },
-  "txtContent": "▶ 視聴"
+  "txtContent": "@currentField"
 }

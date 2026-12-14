@@ -16,6 +16,23 @@ YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+_ISO8601_DURATION_RE = re.compile(
+    r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)S)?)?$"
+)
+
+
+def parse_iso8601_duration_seconds(duration: str | None) -> int | None:
+    """YouTube API の ISO 8601 再生時間（例: PT1M30S）を秒数へ変換する."""
+    if not duration or not isinstance(duration, str):
+        return None
+    m = _ISO8601_DURATION_RE.match(duration.strip())
+    if not m or not any(m.groups()):
+        return None
+    days = int(m.group("days") or 0)
+    hours = int(m.group("hours") or 0)
+    minutes = int(m.group("minutes") or 0)
+    seconds = int(m.group("seconds") or 0)
+    return days * 86400 + hours * 3600 + minutes * 60 + seconds
 
 
 def extract_video_id(url_or_id: str) -> str | None:
@@ -295,7 +312,7 @@ class YouTubeClient:
             data = self._get(
                 "videos",
                 {
-                    "part": "snippet",
+                    "part": "snippet,contentDetails",
                     "id": ",".join(batch),
                 },
             )
@@ -314,6 +331,10 @@ class YouTubeClient:
                     max_length=description_max_length,
                 )
                 thumbnail_url = _select_best_thumbnail(snippet.get("thumbnails", {}))
+                content_details = item.get("contentDetails", {})
+                duration_seconds = parse_iso8601_duration_seconds(
+                    content_details.get("duration") if isinstance(content_details, dict) else None
+                )
 
                 results.append(
                     VideoItem(
@@ -325,6 +346,7 @@ class YouTubeClient:
                         fetched_at=fetched_at,
                         description=description,
                         thumbnail_url=thumbnail_url,
+                        duration_seconds=duration_seconds,
                         process_status="未分析",
                     )
                 )

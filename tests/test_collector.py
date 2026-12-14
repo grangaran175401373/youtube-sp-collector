@@ -8,6 +8,7 @@ from src.clients.youtube_client import (
     YouTubeClient,
     extract_video_id,
     parse_channel_input,
+    parse_iso8601_duration_seconds,
     sanitize_text,
 )
 from src.config_loader import inject_secrets_to_env
@@ -43,6 +44,7 @@ def _make_video(
     hours_ago: int = 1,
     title: str | None = None,
     description: str = "sample description",
+    duration_seconds: int | None = None,
 ) -> VideoItem:
     now = datetime(2026, 11, 20, 12, 0, 0, tzinfo=timezone.utc)
     return VideoItem(
@@ -54,6 +56,7 @@ def _make_video(
         fetched_at=now,
         description=description,
         thumbnail_url=f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+        duration_seconds=duration_seconds,
     )
 
 
@@ -269,3 +272,100 @@ def test_inject_secrets_to_env(monkeypatch) -> None:
 
     assert os.getenv("APP_PASSWORD") == "secret-pass"
     assert os.getenv("UNKNOWN_KEY") is None
+
+
+def test_parse_iso8601_duration_seconds() -> None:
+    assert parse_iso8601_duration_seconds("PT45S") == 45
+    assert parse_iso8601_duration_seconds("PT1M") == 60
+    assert parse_iso8601_duration_seconds("PT1M30S") == 90
+    assert parse_iso8601_duration_seconds("PT1H2M3S") == 3723
+    assert parse_iso8601_duration_seconds("P1DT2H") == 93600
+    assert parse_iso8601_duration_seconds("P0D") == 0
+    assert parse_iso8601_duration_seconds("") is None
+    assert parse_iso8601_duration_seconds("PT") is None
+    assert parse_iso8601_duration_seconds("invalid") is None
+
+
+def test_exclude_shorts_global_and_channel_override() -> None:
+    ch_default = ChannelConfig(name="PIVOT", channel_id="UC1", enabled=True, exclude_shorts="")
+    ch_force_exclude = ChannelConfig(name="CH2", channel_id="UC2", enabled=True, exclude_shorts="exclude")
+    ch_force_include = ChannelConfig(name="CH3", channel_id="UC3", enabled=True, exclude_shorts="include")
+
+    short_by_duration = _make_video("s1", "PIVOT", title="AI解説", duration_seconds=58)
+    short_by_tag = _make_video("s2", "PIVOT", title="AI速報 #Shorts", duration_seconds=120)
+    normal_video = _make_video("n1", "PIVOT", title="AI徹底解説", duration_seconds=600)
+    live_zero_sec = _make_video("l1", "PIVOT", title="AIライブ配信", duration_seconds=0)
+
+    # 全体デフォルト OFF の場合: 通常は通るが、チャンネル個別 exclude なら除外
+    assert evaluate_video(short_by_duration, ch_default, DEFAULT_CATEGORIES, default_exclude_shorts=False).matched is True
+    d_ch_exc = evaluate_video(short_by_duration, ch_force_exclude, DEFAULT_CATEGORIES, default_exclude_shorts=False)
+    assert d_ch_exc.matched is False
+    assert "ショート動画除外" in d_ch_exc.reason
+
+    # 全体デフォルト ON の場合: 60秒以下・#Shorts は除外、通常動画・0秒ライブは採用
+    assert evaluate_video(short_by_duration, ch_default, DEFAULT_CATEGORIES, default_exclude_shorts=True).matched is False
+    d_tag = evaluate_video(short_by_tag, ch_default, DEFAULT_CATEGORIES, default_exclude_shorts=True)
+    assert d_tag.matched is False
+    assert "#shorts" in d_tag.reason
+    assert evaluate_video(normal_video, ch_default, DEFAULT_CATEGORIES, default_exclude_shorts=True).matched is True
+    assert evaluate_video(live_zero_sec, ch_default, DEFAULT_CATEGORIES, default_exclude_shorts=True).matched is True
+
+    # 全体デフォルト ON でもチャンネル個別 include ならショート動画も含める
+    assert evaluate_video(short_by_duration, ch_force_include, DEFAULT_CATEGORIES, default_exclude_shorts=True).matched is True
+
+    # 最大秒数を 180 秒に変更すれば 120 秒の短い動画もショート扱い
+    v_120s = _make_video("s3", "PIVOT", title="2分ダイジェスト", duration_seconds=120)
+    assert evaluate_video(v_120s, ch_default, DEFAULT_CATEGORIES, default_exclude_shorts=True, shorts_max_seconds=60).matched is True
+    assert evaluate_video(v_120s, ch_default, DEFAULT_CATEGORIES, default_exclude_shorts=True, shorts_max_seconds=180).matched is False
+
+
+def test_collector_excludes_shorts_when_enabled() -> None:
+    from dataclasses import replace
+
+    ch = ChannelConfig(name="PIVOT", channel_id="UC1", enabled=True)
+    cfg = replace(_make_config([ch]), exclude_shorts=True, shorts_max_seconds=60)
+
+    yt = MagicMock(spec=YouTubeClient)
+    sp = MagicMock(spec=SharePointClient)
+    sp.get_existing_video_ids.return_value = set()
+    yt.fetch_recent_videos.return_value = [
+        _make_video("v_short", "PIVOT", 2, title="AI最新ニュース切り抜き", duration_seconds=45),
+        _make_video("v_long", "PIVOT", 1, title="AIエージェント徹底解説", duration_seconds=900),
+    ]
+
+    service = CollectorService(config=cfg, youtube_client=yt, sharepoint_client=sp)
+    summary = service.run(now=datetime(2026, 11, 20, 12, 0, 0, tzinfo=timezone.utc))
+
+    assert summary.fetched_count == 2
+    assert summary.filtered_out_count == 1
+    assert summary.created_count == 1
+    created_video = sp.create_video_item.call_args.args[0]
+    assert created_video.video_id == "v_long"
+    assert any("ショート動画除外" in p["reason"] for p in summary.preview_items if p["video_id"] == "v_short")
+
+
+def test_youtube_client_parses_content_details_duration() -> None:
+    yt = YouTubeClient(api_key="dummy-key")
+    yt._get = MagicMock(  # type: ignore[method-assign]
+        return_value={
+            "items": [
+                {
+                    "id": "abc12345678",
+                    "snippet": {
+                        "title": "テスト動画",
+                        "channelTitle": "TestCH",
+                        "publishedAt": "2026-11-20T10:00:00Z",
+                        "description": "説明",
+                        "thumbnails": {"high": {"url": "https://i.ytimg.com/vi/abc12345678/hqdefault.jpg"}},
+                    },
+                    "contentDetails": {"duration": "PT55S"},
+                }
+            ]
+        }
+    )
+
+    videos = yt.fetch_videos_by_ids(["abc12345678"])
+    assert len(videos) == 1
+    assert videos[0].duration_seconds == 55
+    _, params = yt._get.call_args.args
+    assert "contentDetails" in params["part"]

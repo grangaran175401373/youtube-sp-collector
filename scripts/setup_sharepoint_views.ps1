@@ -74,9 +74,14 @@ foreach ($fieldName in $formatterMap.Keys) {
         Write-Warning "書式ファイルが見つかりません: $jsonFile"
         continue
     }
-    $jsonText = Get-Content $jsonFile -Raw -Encoding UTF8
+    # Get-Content の返り値は PSObject ラップされ PnP 3.x の Set-PnPField で型変換失敗するため、.NET の純粋な string を読み込む
+    $jsonText = [System.IO.File]::ReadAllText($jsonFile, [System.Text.Encoding]::UTF8)
     Set-PnPField -List $ListName -Identity $fieldName -Values @{ CustomFormatter = $jsonText } | Out-Null
-    Write-Host "   [OK] $fieldName <- $($formatterMap[$fieldName])" -ForegroundColor Green
+    $applied = Get-PnPField -List $ListName -Identity $fieldName
+    if ([string]::IsNullOrWhiteSpace($applied.CustomFormatter)) {
+        throw "$fieldName への CustomFormatter 適用に失敗しました。"
+    }
+    Write-Host "   [OK] $fieldName <- $($formatterMap[$fieldName]) (適用確認済)" -ForegroundColor Green
 }
 
 Write-Host "3. 標準ビュー（5種）を作成・更新中..." -ForegroundColor Cyan
@@ -125,7 +130,7 @@ $existingViews = Get-PnPView -List $ListName
 foreach ($spec in $viewSpecs) {
     $existing = $existingViews | Where-Object { $_.Title -eq $spec.Title } | Select-Object -First 1
     if ($existing) {
-        Set-PnPView -List $ListName -Identity $existing.Id -Fields $spec.Fields -Values @{ ViewQuery = $spec.Query; RowLimit = 50; Paged = $true } | Out-Null
+        Set-PnPView -List $ListName -Identity $existing.Id -Fields $spec.Fields -Values @{ ViewQuery = $spec.Query; RowLimit = [uint32]50; Paged = $true } | Out-Null
         Write-Host "   [UPDATED] ビュー「$($spec.Title)」を更新しました" -ForegroundColor Green
     }
     else {

@@ -28,7 +28,7 @@ pwsh -File .\scripts\setup_sharepoint_views.ps1 -ClientId "<PnP対話ログイ�
 | 重要度（`Importance`） | `sharepoint/formatters/importance.json` | 🔥 高（赤）/ ● 中（黄）/ ・ 低（灰）カラーバッジ |
 | 処理ステータス（`ProcessStatus`） | `sharepoint/formatters/process_status.json` | 🤖 分析済み（紫）/ ⏳ 未分析（青）/ ⚠️ エラー（赤） |
 | 分野（`Category`） | `sharepoint/formatters/category.json` | 青系ピルタグ表示 |
-| 動画URL（`VideoUrl`） | `sharepoint/formatters/video_url.json` | 赤い「▶ 視聴」クリックボタン |
+| 動画URL（`VideoUrl`） | `sharepoint/formatters/video_url.json` | 動画URLそのものをハイパーリンク表示（クリックでYouTube再生） |
 | サムネイルURL（`ThumbnailUrl`） | `sharepoint/formatters/thumbnail_url.json` | 120×68px 角丸サムネイル画像（クリックで再生） |
 
 ---

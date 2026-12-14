@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import copy
-import hmac
 import os
+import uuid
 from dataclasses import replace
 from typing import Any
 
 import pandas as pd
 import streamlit as st
+
+try:
+    import streamlit.components.v2 as _st_components_v2
+except Exception:
+    _st_components_v2 = None
 
 from src.clients.gemini_client import GeminiClient
 from src.clients.graph_auth import GraphAuthClient
@@ -33,6 +38,13 @@ from src.services.config_store import (
     save_synced_raw_config,
 )
 from src.services.video_filter import DEFAULT_CATEGORIES, detect_categories, evaluate_text
+from src.utils.auth import (
+    AUTH_STORAGE_KEY,
+    DEFAULT_REMEMBER_DAYS,
+    create_auth_token,
+    verify_auth_token,
+    verify_password,
+)
 from src.utils.logger import setup_logger
 
 PROJECT_ROOT = DEFAULT_PROJECT_ROOT
@@ -45,6 +57,11 @@ MATCH_TARGET_LABELS = {
 DEFAULT_MATCH_LABELS = {
     "title_only": "タイトルのみ（推奨・ノイズ少）",
     "title_and_description": "タイトル＋概要欄",
+}
+EXCLUDE_SHORTS_LABELS = {
+    "": "全体デフォルトに従う",
+    "exclude": "ショート動画を除外する",
+    "include": "ショート動画も含める",
 }
 
 MOBILE_FRIENDLY_CSS = """
@@ -124,24 +141,239 @@ def _bootstrap_secrets() -> None:
         pass
 
 
+_AUTH_STORAGE_JS = """
+export default function(component) {
+    const { data, setStateValue } = component;
+    if (!data || !data.storageKey) {
+        return;
+    }
+
+    const key = data.storageKey;
+    const action = data.action || "idle";
+
+    const readCookie = (name) => {
+        try {
+            const prefix = encodeURIComponent(name) + "=";
+            const parts = (document.cookie || "").split(";");
+            for (const raw of parts) {
+                const part = raw.trim();
+                if (part.startsWith(prefix)) {
+                    return decodeURIComponent(part.slice(prefix.length));
+                }
+            }
+        } catch (e) {}
+        return "";
+    };
+
+    const writeCookie = (name, value, maxAgeSeconds) => {
+        try {
+            const secure = window.location.protocol === "https:" ? "; Secure" : "";
+            document.cookie = `${encodeURIComponent(name)}=${encodeURIComponent(value)}; path=/; max-age=${maxAgeSeconds}; SameSite=Lax${secure}`;
+        } catch (e) {}
+    };
+
+    const clearCookie = (name) => {
+        try {
+            const secure = window.location.protocol === "https:" ? "; Secure" : "";
+            document.cookie = `${encodeURIComponent(name)}=; path=/; max-age=0; SameSite=Lax${secure}`;
+        } catch (e) {}
+    };
+
+    const readLocal = (name) => {
+        try {
+            return window.localStorage.getItem(name) || "";
+        } catch (e) {
+            return "";
+        }
+    };
+
+    const writeLocal = (name, value) => {
+        try {
+            window.localStorage.setItem(name, value);
+        } catch (e) {}
+    };
+
+    const clearLocal = (name) => {
+        try {
+            window.localStorage.removeItem(name);
+        } catch (e) {}
+    };
+
+    if (action === "save" && data.token) {
+        const opId = data.opId || "save";
+        if (window.__ytAuthLastOpId !== opId) {
+            window.__ytAuthLastOpId = opId;
+            const maxAge = Number(data.maxAge || 2592000);
+            writeLocal(key, data.token);
+            writeCookie(key, data.token, maxAge);
+            setStateValue("ack", opId);
+        }
+        return;
+    }
+
+    if (action === "clear") {
+        const opId = data.opId || "clear";
+        if (window.__ytAuthLastOpId !== opId) {
+            window.__ytAuthLastOpId = opId;
+            clearLocal(key);
+            clearCookie(key);
+            setStateValue("ack", opId);
+        }
+        return;
+    }
+
+    if (action === "read") {
+        const readId = data.opId || "read";
+        if (window.__ytAuthLastReadId !== readId) {
+            window.__ytAuthLastReadId = readId;
+            const stored = readLocal(key) || readCookie(key) || "";
+            setStateValue("stored", stored);
+        }
+    }
+}
+"""
+
+_AUTH_STORAGE_CSS = """
+:host {
+    display: none !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+"""
+
+_AUTH_STORAGE_COMPONENT = (
+    _st_components_v2.component(
+        "yt_auth_remember_storage",
+        html="",
+        css=_AUTH_STORAGE_CSS,
+        js=_AUTH_STORAGE_JS,
+    )
+    if _st_components_v2 is not None
+    else None
+)
+
+
+def _read_cookie_token() -> str:
+    """リクエスト Cookie からログイン保持トークンを取得する."""
+    try:
+        cookies = st.context.cookies
+        return str(cookies.get(AUTH_STORAGE_KEY, "") or "").strip()
+    except Exception:
+        return ""
+
+
+def _sync_auth_storage(action: str, *, token: str = "", op_id: str = "") -> dict[str, Any]:
+    """ブラウザの localStorage / Cookie とトークンを同期する."""
+    if _AUTH_STORAGE_COMPONENT is None:
+        return {}
+
+    payload: dict[str, Any] = {
+        "storageKey": AUTH_STORAGE_KEY,
+        "action": action,
+        "opId": op_id,
+    }
+    if action == "save" and token:
+        payload["token"] = token
+        payload["maxAge"] = DEFAULT_REMEMBER_DAYS * 86400
+
+    result = _AUTH_STORAGE_COMPONENT(
+        key="yt_auth_storage_bridge",
+        data=payload,
+        on_stored_change=lambda: None,
+        on_ack_change=lambda: None,
+    )
+    return dict(result) if result else {}
+
+
 def _require_login() -> bool:
     """APP_PASSWORD が設定されている場合、ログイン画面を表示して認証する."""
     expected = os.getenv("APP_PASSWORD", "").strip()
     if not expected:
         return True
 
-    if st.session_state.get("authenticated") is True:
+    pending_op = st.session_state.get("_auth_storage_op")
+    is_authenticated = st.session_state.get("authenticated") is True
+    just_logged_out = st.session_state.get("_auth_just_logged_out") is True
+
+    # 1) 認証済み: 保留中の保存・削除操作があればブラウザへ反映する
+    if is_authenticated:
+        if pending_op and pending_op.get("action") in ("save", "clear"):
+            res = _sync_auth_storage(
+                pending_op["action"],
+                token=pending_op.get("token", ""),
+                op_id=pending_op.get("opId", ""),
+            )
+            if res.get("ack") == pending_op.get("opId"):
+                st.session_state.pop("_auth_storage_op", None)
         return True
+
+    # 2) ログアウト直後: ブラウザ側の保存トークンを確実に削除する
+    if pending_op and pending_op.get("action") == "clear":
+        res = _sync_auth_storage("clear", op_id=pending_op.get("opId", ""))
+        if res.get("ack") == pending_op.get("opId"):
+            st.session_state.pop("_auth_storage_op", None)
+    elif not just_logged_out:
+        # 3) Cookie から最速で自動ログイン判定（ログイン画面のチラつきなし）
+        cookie_token = _read_cookie_token()
+        if verify_auth_token(cookie_token, expected):
+            st.session_state["authenticated"] = True
+            return True
+
+        # 4) Cookie に無い場合はブラウザ localStorage 等から読み取り（iOS Safari ITP 対策）
+        if not st.session_state.get("_auth_storage_checked"):
+            read_op_id = st.session_state.setdefault(
+                "_auth_read_op_id", f"read-{uuid.uuid4().hex[:8]}"
+            )
+            res = _sync_auth_storage("read", op_id=read_op_id)
+            stored_token = res.get("stored")
+            if stored_token is not None:
+                st.session_state["_auth_storage_checked"] = True
+                if verify_auth_token(str(stored_token), expected):
+                    st.session_state["authenticated"] = True
+                    # Cookie が期限切れだった場合も再発行して次回最速ログインを維持
+                    refreshed = create_auth_token(expected, ttl_days=DEFAULT_REMEMBER_DAYS)
+                    st.session_state["_auth_storage_op"] = {
+                        "action": "save",
+                        "token": refreshed,
+                        "opId": uuid.uuid4().hex[:12],
+                    }
+                    st.rerun()
 
     st.markdown("### 🔐 YouTube 自動収集コントロールパネル")
     st.caption("iPhone / iPad / PC から安全に操作するためのログイン画面です。")
 
     with st.form("login_form"):
-        entered = st.text_input("パスワード", type="password", placeholder="パスワードを入力")
+        entered = st.text_input(
+            "パスワード",
+            type="password",
+            placeholder="パスワードを入力",
+            autocomplete="current-password",
+        )
+        remember_me = st.checkbox(
+            f"ログイン状態を記憶する（{DEFAULT_REMEMBER_DAYS}日間）",
+            value=True,
+            help="このブラウザに署名付き認証トークンを保存し、次回からパスワード入力を省略します（共有PCではチェックを外してください）。",
+        )
         submitted = st.form_submit_button("ログイン", type="primary", width="stretch")
         if submitted:
-            if hmac.compare_digest(entered, expected):
+            if verify_password(entered, expected):
                 st.session_state["authenticated"] = True
+                st.session_state["_auth_just_logged_out"] = False
+                st.session_state["_auth_storage_checked"] = True
+                op_id = uuid.uuid4().hex[:12]
+                if remember_me:
+                    token = create_auth_token(expected, ttl_days=DEFAULT_REMEMBER_DAYS)
+                    st.session_state["_auth_storage_op"] = {
+                        "action": "save",
+                        "token": token,
+                        "opId": op_id,
+                    }
+                else:
+                    st.session_state["_auth_storage_op"] = {
+                        "action": "clear",
+                        "opId": op_id,
+                    }
                 st.rerun()
             else:
                 st.error("パスワードが正しくありません。")
@@ -243,11 +475,26 @@ def _render_sidebar(raw: dict[str, Any], cfg: AppConfig, source: str) -> None:
             format_func=lambda k: DEFAULT_MATCH_LABELS[k],
             help="概要欄には定型文や他番組URLが入るため、通常は「タイトルのみ」がおすすめです。",
         )
+        exclude_shorts = st.checkbox(
+            "ショート動画を除外する",
+            value=bool(raw.get("exclude_shorts", False)),
+            help="指定秒数以下の短い動画や #shorts タグ付き動画を自動除外します（チャンネルごとに個別上書きも可）。",
+        )
+        shorts_max_seconds = st.number_input(
+            "ショート判定の最大秒数（以下を除外）",
+            min_value=15,
+            max_value=300,
+            value=int(raw.get("shorts_max_seconds", 60)),
+            step=15,
+            help="標準のショート除外は 60 秒、3分以内のショートも含めて除外したい場合は 180 秒が目安です。",
+        )
         if st.form_submit_button("💾 全体設定を保存", width="stretch"):
             try:
                 raw["lookback_days"] = int(lookback_days)
                 raw["max_videos_per_channel"] = int(max_videos)
                 raw["default_match_target"] = default_target
+                raw["exclude_shorts"] = bool(exclude_shorts)
+                raw["shorts_max_seconds"] = int(shorts_max_seconds)
                 _save_cloud_config(raw, cfg)
                 st.sidebar.success("全体設定を SharePoint へ保存しました。")
                 st.rerun()
@@ -262,6 +509,12 @@ def _render_sidebar(raw: dict[str, Any], cfg: AppConfig, source: str) -> None:
     if os.getenv("APP_PASSWORD", "").strip():
         if st.sidebar.button("🚪 ログアウト", width="stretch"):
             st.session_state["authenticated"] = False
+            st.session_state["_auth_just_logged_out"] = True
+            st.session_state["_auth_storage_checked"] = True
+            st.session_state["_auth_storage_op"] = {
+                "action": "clear",
+                "opId": uuid.uuid4().hex[:12],
+            }
             st.rerun()
     else:
         st.sidebar.info("💡 クラウド公開時は `APP_PASSWORD` を設定するとパスワード保護が有効になります。")
@@ -303,6 +556,13 @@ def _render_tab_channels(raw: dict[str, Any], cfg: AppConfig) -> None:
                     "追加の除外キーワード（任意・カンマ区切り）",
                     placeholder="例: 雑談, PR",
                 )
+            new_exclude_shorts = st.selectbox(
+                "ショート動画の扱い",
+                options=list(EXCLUDE_SHORTS_LABELS.keys()),
+                index=0,
+                format_func=lambda k: EXCLUDE_SHORTS_LABELS[k],
+                key="new_ch_exclude_shorts",
+            )
 
             if st.form_submit_button("🔍 URLを解析してチャンネル追加", type="primary", width="stretch"):
                 if not url_input.strip():
@@ -327,6 +587,7 @@ def _render_tab_channels(raw: dict[str, Any], cfg: AppConfig) -> None:
                                     "include_keywords": _parse_keywords(new_inc_kws),
                                     "exclude_keywords": _parse_keywords(new_exc_kws),
                                     "match_target": "",
+                                    "exclude_shorts": new_exclude_shorts,
                                 }
                             )
                             _save_cloud_config(raw, cfg)
@@ -347,7 +608,16 @@ def _render_tab_channels(raw: dict[str, Any], cfg: AppConfig) -> None:
         exc_cats = [c for c in ch.get("exclude_categories", []) if c in category_names]
         inc_summary = ", ".join(inc_cats) if inc_cats else "全分野"
         exc_summary = f" / 除外: {', '.join(exc_cats)}" if exc_cats else ""
-        header = f"{status_icon} {ch.get('name', '(名称未設定)')} ｜ {inc_summary}{exc_summary}"
+        ch_shorts_mode = ch.get("exclude_shorts", "")
+        effective_shorts_exc = (
+            True
+            if ch_shorts_mode == "exclude"
+            else False
+            if ch_shorts_mode == "include"
+            else bool(raw.get("exclude_shorts", False))
+        )
+        shorts_summary = " / 🚫ショート除外" if effective_shorts_exc else ""
+        header = f"{status_icon} {ch.get('name', '(名称未設定)')} ｜ {inc_summary}{exc_summary}{shorts_summary}"
 
         with st.expander(header, expanded=(idx == 0)):
             ch_id = ch.get("channel_id", "")
@@ -381,12 +651,24 @@ def _render_tab_channels(raw: dict[str, Any], cfg: AppConfig) -> None:
                 current_target = ch.get("match_target", "")
                 if current_target not in MATCH_TARGET_LABELS:
                     current_target = ""
-                match_target = st.selectbox(
-                    "判定対象テキスト",
-                    options=list(MATCH_TARGET_LABELS.keys()),
-                    index=list(MATCH_TARGET_LABELS.keys()).index(current_target),
-                    format_func=lambda k: MATCH_TARGET_LABELS[k],
-                )
+                current_shorts = ch.get("exclude_shorts", "")
+                if current_shorts not in EXCLUDE_SHORTS_LABELS:
+                    current_shorts = ""
+                opt_c1, opt_c2 = st.columns(2)
+                with opt_c1:
+                    match_target = st.selectbox(
+                        "判定対象テキスト",
+                        options=list(MATCH_TARGET_LABELS.keys()),
+                        index=list(MATCH_TARGET_LABELS.keys()).index(current_target),
+                        format_func=lambda k: MATCH_TARGET_LABELS[k],
+                    )
+                with opt_c2:
+                    exclude_shorts_mode = st.selectbox(
+                        "ショート動画の扱い",
+                        options=list(EXCLUDE_SHORTS_LABELS.keys()),
+                        index=list(EXCLUDE_SHORTS_LABELS.keys()).index(current_shorts),
+                        format_func=lambda k: EXCLUDE_SHORTS_LABELS[k],
+                    )
 
                 btn_c1, btn_c2 = st.columns([3, 1])
                 with btn_c1:
@@ -402,6 +684,7 @@ def _render_tab_channels(raw: dict[str, Any], cfg: AppConfig) -> None:
                         raw["channels"][idx]["include_keywords"] = _parse_keywords(inc_kws_str)
                         raw["channels"][idx]["exclude_keywords"] = _parse_keywords(exc_kws_str)
                         raw["channels"][idx]["match_target"] = match_target
+                        raw["channels"][idx]["exclude_shorts"] = exclude_shorts_mode
                         _save_cloud_config(raw, cfg)
                         st.success(f"「{ch.get('name')}」の設定を SharePoint へ保存しました。")
                         st.rerun()
@@ -589,6 +872,8 @@ def _render_tab_videos(raw: dict[str, Any], cfg: AppConfig) -> None:
                 channel=matched_ch,
                 categories=cfg.categories,
                 default_match_target=cfg.default_match_target,
+                default_exclude_shorts=cfg.exclude_shorts,
+                shorts_max_seconds=cfg.shorts_max_seconds,
             )
             filter_state = "条件適合" if decision.matched else "条件外"
             filter_reason = decision.reason

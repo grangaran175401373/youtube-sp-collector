@@ -20,7 +20,8 @@
       ],
       "include_keywords": [],
       "exclude_keywords": [],
-      "match_target": ""
+      "match_target": "",
+      "exclude_shorts": ""
     },
     {
       "name": "NewsPicks",
@@ -39,7 +40,8 @@
       ],
       "include_keywords": [],
       "exclude_keywords": [],
-      "match_target": ""
+      "match_target": "",
+      "exclude_shorts": ""
     },
     {
       "name": "TBS CROSS DIG with Bloomberg",
@@ -58,7 +60,8 @@
       ],
       "include_keywords": [],
       "exclude_keywords": [],
-      "match_target": ""
+      "match_target": "",
+      "exclude_shorts": ""
     }
   ],
   "categories": {
@@ -177,5 +180,7 @@
       "読書"
     ]
   },
-  "default_match_target": "title_only"
+  "default_match_target": "title_only",
+  "exclude_shorts": false,
+  "shorts_max_seconds": 60
 }

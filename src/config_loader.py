@@ -74,6 +74,8 @@ def normalize_raw_config(raw: dict[str, Any]) -> dict[str, Any]:
         data["categories"] = copy.deepcopy(DEFAULT_CATEGORIES)
     if not data.get("default_match_target"):
         data["default_match_target"] = "title_only"
+    data.setdefault("exclude_shorts", False)
+    data.setdefault("shorts_max_seconds", 60)
 
     channels = data.get("channels")
     if not isinstance(channels, list):
@@ -87,6 +89,7 @@ def normalize_raw_config(raw: dict[str, Any]) -> dict[str, Any]:
         ch.setdefault("include_keywords", [])
         ch.setdefault("exclude_keywords", [])
         ch.setdefault("match_target", "")
+        ch.setdefault("exclude_shorts", "")
 
     return data
 
@@ -145,6 +148,7 @@ def build_config_from_raw(
             include_keywords=_to_str_tuple(item.get("include_keywords")),
             exclude_keywords=_to_str_tuple(item.get("exclude_keywords")),
             match_target=str(item.get("match_target", "")).strip(),
+            exclude_shorts=str(item.get("exclude_shorts", "")).strip(),
         )
         if ch.enabled and require_channel_ids and not ch.channel_id:
             raise ValueError(
@@ -168,6 +172,10 @@ def build_config_from_raw(
         if str(k).strip()
     }
     default_match_target = str(normalized.get("default_match_target", "title_only")).strip() or "title_only"
+    exclude_shorts = bool(normalized.get("exclude_shorts", False))
+    shorts_max_seconds = int(normalized.get("shorts_max_seconds", 60))
+    if shorts_max_seconds < 1:
+        raise ValueError("shorts_max_seconds は 1 以上の整数を指定してください。")
 
     return AppConfig(
         youtube_api_key=_require_env("YOUTUBE_API_KEY"),
@@ -185,6 +193,8 @@ def build_config_from_raw(
         channels=channels,
         categories=categories,
         default_match_target=default_match_target,
+        exclude_shorts=exclude_shorts,
+        shorts_max_seconds=shorts_max_seconds,
         gemini_api_key=_require_env("GEMINI_API_KEY", allow_empty=True),
         gemini_model=_require_env("GEMINI_MODEL", allow_empty=True) or "gemini-3.5-flash-lite",
     )
